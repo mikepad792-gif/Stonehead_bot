@@ -100,13 +100,13 @@ REQUEST_TIMEOUT = 12
 # schedules). Bump it with every change that gets deployed, and add a line to
 # the Versions list in README.md. MAJOR.MINOR.PATCH: a new command or feature
 # is a minor bump, a fix is a patch.
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # Bumped by hand whenever the bot changes. Logged on connect, because
 # "restart" on a Pterodactyl panel reboots the process with whatever files are
 # already on disk — it does not pull. Without this there is no way to tell a
 # deployed fix from an undeployed one except by guessing at behaviour.
-BUILD = "2026-10-20-rec"
+BUILD = "2026-12-18-tell"
 
 GREEN = 0x4A7C4E
 
@@ -652,14 +652,179 @@ async def strain(interaction: discord.Interaction, name: str):
         return
 
     answered = answer["strain"]
-    embed = card_embed(answer["reply"], answered, answer["strain_data"], fallback_title=name)
-    message = await interaction.followup.send(embed=embed, wait=True)
+    # A name he's never heard of ("unrelated": the card is a different strain,
+    # labelled as one) gets the 🤓 button, so whoever knows it can tell him.
+    unknown = answer["tier"] == "unrelated"
+    embed = card_embed(
+        answer["reply"], answered, answer["strain_data"], fallback_title=name,
+        footer=tell_footer(name) if unknown else None,
+    )
+    if unknown:
+        message = await interaction.followup.send(embed=embed, view=tell_view(name), wait=True)
+    else:
+        message = await interaction.followup.send(embed=embed, wait=True)
     await offer_more(message, answered)
     log.info(
         "strain lookup guild=%s user=%s query=%r tier=%s matched=%s answered=%s",
         interaction.guild_id, interaction.user.id, name,
         answer["tier"], answer["matched"], answered,
     )
+
+
+# ---------------------------------------------------------------- tell me about it
+
+# The button on a card for a name he's never heard of. A reaction can't carry
+# words and the bot doesn't read messages (no message_content intent, on
+# purpose), so the button opens a text box: whoever knows the strain types a
+# few lines, and he answers under the card. Nothing they type is kept.
+#
+# Handled in on_interaction by its custom_id, like 🗿 Enter, so it keeps
+# working after a restart. The name rides in the custom_id (100 characters at
+# most, prefix included). Anyone in the channel can use it: it spends the
+# presser's own hourly lookups, not the asker's.
+TELL_EMOJI = "\U0001F913"  # 🤓
+TELL_PREFIX = "tell:"
+TELL_MAX_CHARS = 400
+TELL_NAME_CHARS = 60
+
+
+def tell_name(name: str) -> str:
+    """The typed name, short enough for a custom_id and a text-box label."""
+    return " ".join(str(name or "").split())[:TELL_NAME_CHARS]
+
+
+def tell_footer(name: str) -> str:
+    return f"Know {tell_name(name)}? Tap 🤓 tell me about it and fill StoneHead in."
+
+
+def tell_view(name: str) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(discord.ui.Button(
+        style=discord.ButtonStyle.secondary,
+        label="tell me about it",
+        emoji=TELL_EMOJI,
+        custom_id=f"{TELL_PREFIX}{tell_name(name)}"[:100],
+    ))
+    return view
+
+
+async def ask_tell(note: str, name: str, user_id, guild_id):
+    """POST mode "tell". Returns the reply text, or raises."""
+    assert session is not None
+    payload = {
+        "mode": "tell",
+        "query": note,
+        "strain": name,
+        "discord_user_id": str(user_id),
+        "guild_id": str(guild_id) if guild_id else None,
+    }
+    headers = {"X-Bot-Secret": BOT_SECRET, "Content-Type": "application/json"}
+    async with session.post(
+        API_URL,
+        json=payload,
+        headers=headers,
+        timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+    ) as res:
+        if res.status == 429:
+            raise RateLimited()
+        if res.status == 401:
+            log.error("endpoint rejected the shared secret, check STONEHEAD_BOT_SECRET")
+            raise Unavailable()
+        if res.status != 200:
+            body = (await res.text())[:200]
+            log.error("tell failed status=%s body=%s", res.status, body)
+            raise Unavailable()
+        data = await res.json()
+        reply = (data.get("reply") or "").strip()
+        if not reply:
+            raise Unavailable()
+        return reply
+
+
+def told_line(name, display_name, note: str) -> str:
+    """'**bob** on Moonpie: > what they wrote', safe to post: no pings, no markup."""
+    words = discord.utils.escape_mentions(discord.utils.escape_markdown(note.strip()))
+    quoted = "\n".join("> " + line for line in words.splitlines() if line.strip())
+    strain = discord.utils.escape_mentions(discord.utils.escape_markdown(tell_name(name)))
+    return f"**{safe_name(display_name)}** on {strain}:\n{quoted}"
+
+
+class TellModal(discord.ui.Modal):
+    def __init__(self, name: str, card_id):
+        super().__init__(title="Tell StoneHead about it", timeout=600)
+        self.name = tell_name(name)
+        self.card_id = card_id
+        self.note = discord.ui.TextInput(
+            label=f"What's {self.name} like?"[:45],
+            style=discord.TextStyle.paragraph,
+            placeholder="taste, smell, how it hit you...",
+            min_length=3,
+            max_length=TELL_MAX_CHARS,
+        )
+        self.add_item(self.note)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await submit_tell(interaction, self.name, self.card_id, str(self.note.value or ""))
+
+
+async def submit_tell(interaction, name: str, card_id, note: str) -> None:
+    """The text box was sent: ask the site, answer under the card."""
+    note = note.strip()[:TELL_MAX_CHARS]
+    if not note:
+        await interaction.response.send_message("Write a little something first.", ephemeral=True)
+        return
+    # The gate holds at the moment of the reply too, as for a reaction.
+    if not channel_allows(interaction):
+        await interaction.response.send_message(
+            "This one only works in age-restricted channels.", ephemeral=True
+        )
+        return
+    await interaction.response.defer()
+    try:
+        reply = await ask_tell(note, name, interaction.user.id, interaction.guild_id)
+    except RateLimited:
+        await interaction.followup.send("Easy. Give it a few minutes and try again.", ephemeral=True)
+        return
+    except (Unavailable, asyncio.TimeoutError, aiohttp.ClientError):
+        await interaction.followup.send(
+            f"He's not answering right now. Try again in a bit, or come find him at {SITE_URL}",
+            ephemeral=True,
+        )
+        return
+
+    text = f"{told_line(name, interaction.user.display_name, note)}\n\n{trim(reply)}"
+    quiet = discord.AllowedMentions.none()
+    posted = False
+    if card_id is not None and interaction.channel is not None:
+        try:
+            card = await interaction.channel.fetch_message(card_id)
+            await card.reply(text, mention_author=False, allowed_mentions=quiet)
+            posted = True
+        except discord.HTTPException:
+            pass
+    if not posted:
+        try:
+            await interaction.followup.send(text, allowed_mentions=quiet)
+        except discord.HTTPException as err:
+            log.info("could not post the tell reply: %s", err)
+    log.info("tell guild=%s user=%s name=%r note_len=%d", interaction.guild_id, interaction.user.id, name, len(note))
+
+
+async def handle_tell_button(interaction: discord.Interaction, custom_id: str) -> None:
+    """🤓 tell me about it: open the text box."""
+    if not channel_allows(interaction):
+        await interaction.response.send_message(
+            "This one only works in age-restricted channels. A mod can flag a "
+            "channel 18+ in its settings.",
+            ephemeral=True,
+        )
+        return
+    name = tell_name(custom_id[len(TELL_PREFIX):])
+    if not name:
+        await interaction.response.defer()
+        return
+    card_id = interaction.message.id if interaction.message is not None else None
+    await interaction.response.send_modal(TellModal(name, card_id))
 
 
 # ---------------------------------------------------------------- /rec
@@ -1328,11 +1493,17 @@ async def handle_round_button(interaction: discord.Interaction, custom_id: str) 
 
 @client.event
 async def on_interaction(interaction: discord.Interaction):
-    """Round buttons, by custom_id. Slash commands and the strain picker are
+    """Round buttons and 🤓 tell me about it, by custom_id. Slash commands and the strain picker are
     handled by the command tree and their views; this only claims its own."""
     if interaction.type is not discord.InteractionType.component:
         return
     custom_id = (interaction.data or {}).get("custom_id", "")
+    if custom_id.startswith(TELL_PREFIX):
+        try:
+            await handle_tell_button(interaction, custom_id)
+        except Exception:
+            log.exception("tell button blew up: %s", custom_id)
+        return
     if not custom_id.startswith(ROUND_BUTTON_PREFIXES):
         return
     try:

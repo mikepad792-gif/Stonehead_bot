@@ -83,10 +83,13 @@ The bot keeps none of this. Entries, links and the draw all live on the site
 
 The bot has its own version number, separate from the StoneHead app. It's in
 `VERSION` at the top of `stonehead_bot.py` and in the console when the bot
-connects (`connected as ... v1.2.0 (build ...)`), so you can tell what's
+connects (`connected as ... v1.3.0 (build ...)`), so you can tell what's
 actually running after a restart. A new command or feature is a minor bump; a
 fix is a patch.
 
+- **1.3.0** (Dec 18, 2026): a 🤓 "tell me about it" button on a card for a
+  strain StoneHead has never heard of. It opens a text box, and he answers
+  under the card. Needs the StoneHead site with the `tell` mode.
 - **1.2.0** (Oct 20, 2026): `/rec`, a strain pick for what you're in the mood
   for (🔄 for another), and `/drop-entries`, the admin-only list of who's in the current Moai
   Drop. Needs StoneHead 2.2.1 and `ADMIN_DISCORD_IDS`.
