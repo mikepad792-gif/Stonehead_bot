@@ -100,7 +100,7 @@ REQUEST_TIMEOUT = 12
 # schedules). Bump it with every change that gets deployed, and add a line to
 # the Versions list in README.md. MAJOR.MINOR.PATCH: a new command or feature
 # is a minor bump, a fix is a patch.
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 # Bumped by hand whenever the bot changes. Logged on connect, because
 # "restart" on a Pterodactyl panel reboots the process with whatever files are
@@ -597,6 +597,79 @@ class StrainPickButton(discord.ui.Button):
             log.info("could not restore the picker after a failure: %s", err)
 
 
+# ---------------------------------------------------------------- extra words
+
+# The site calls a lookup a hit when a strain's whole name sits inside what
+# was typed. That is right for "blue dream effects", and wrong for "blueberry
+# poppers" or "moonwalker haze": the shorter strain wins and the card reads
+# as if it were theirs. So the bot looks again at an exact hit. When the
+# strain's name is in the query AND there are other words left over that
+# aren't just talk about a strain, it's a strain he doesn't know yet. The
+# card says so, offers the shorter strain as the closest thing, and gets the
+# 🤓 button.
+#
+# Only exact hits are looked at. Nicknames ("gsc"), misspellings ("biacotti")
+# and family names ("wedding") never have the strain's name inside them, so
+# they stay exactly as the site answered them.
+FILLER_WORDS = frozenset("""
+    a an the of about and or on for with in is what whats how tell me know
+    strain strains weed bud buds flower cannabis marijuana
+    effect effects taste tastes flavor flavour flavors flavours smell smells
+    terps terpenes thc cbd info review reviews high indica sativa hybrid
+    seed seeds plant plants grow growing auto autoflower autoflowering fem feminized
+""".split())
+
+
+def name_tokens(text) -> list[str]:
+    """Lowercase words, apostrophes dropped ("chem's" reads as "chems")."""
+    cleaned = str(text or "").lower().replace("'", "").replace("\u2019", "")
+    out, word = [], []
+    for ch in cleaned:
+        if ch.isascii() and ch.isalnum():
+            word.append(ch)
+        elif word:
+            out.append("".join(word))
+            word = []
+    if word:
+        out.append("".join(word))
+    return out
+
+
+def extra_words(query: str, strain_name: str) -> list[str]:
+    """The words typed beyond the strain's own name, filler left out.
+
+    Empty when the name isn't found inside the query as a run of words
+    ("blue dream" and "bluedream" both count), so anything the site matched
+    another way is left alone.
+    """
+    query_words = name_tokens(query)
+    full = name_tokens(strain_name)
+    # "Northern-Lights--5" also answers "northern lights".
+    base = list(full)
+    while len(base) > 1 and base[-1].isdigit():
+        base.pop()
+    for target in (full, base):
+        joined = "".join(target)
+        if not joined:
+            continue
+        for start in range(len(query_words)):
+            for end in range(start + 1, len(query_words) + 1):
+                if "".join(query_words[start:end]) == joined:
+                    leftover = query_words[:start] + query_words[end:]
+                    return [w for w in leftover if w not in FILLER_WORDS]
+    return []
+
+
+def miss_text(typed: str, closest: str) -> str:
+    """The card text for a name with extra words. Same voice as the site's miss line."""
+    shown = " ".join(str(typed or "").split())
+    return (
+        f'I don\'t have "{shown}" in my notes yet. My notes don\'t have every '
+        f"strain out there. The closest I've got is {strain_title(closest)}, "
+        "a different strain, so here's that one."
+    )
+
+
 # ---------------------------------------------------------------- command
 
 @tree.command(name="strain", description="Ask StoneHead about a strain")
@@ -652,11 +725,24 @@ async def strain(interaction: discord.Interaction, name: str):
         return
 
     answered = answer["strain"]
+    reply = answer["reply"]
+    tier = answer["tier"]
+    # "blueberry poppers" comes back as an exact hit on Blueberry. The site's
+    # written reply treats it as theirs, so it is swapped for the miss line,
+    # and Blueberry's card goes under it as the closest thing.
+    extra = extra_words(name, answered) if tier == "exact" and answered else []
+    if extra:
+        reply = miss_text(name, answered)
+        tier = "extra_words"
+        log.info(
+            "strain extra words guild=%s user=%s query=%r closest=%s extra=%s",
+            interaction.guild_id, interaction.user.id, name, answered, extra,
+        )
     # A name he's never heard of ("unrelated": the card is a different strain,
     # labelled as one) gets the 🤓 button, so whoever knows it can tell him.
-    unknown = answer["tier"] == "unrelated"
+    unknown = tier in ("unrelated", "extra_words")
     embed = card_embed(
-        answer["reply"], answered, answer["strain_data"], fallback_title=name,
+        reply, answered, answer["strain_data"], fallback_title=name,
         footer=tell_footer(name) if unknown else None,
     )
     if unknown:
@@ -667,7 +753,7 @@ async def strain(interaction: discord.Interaction, name: str):
     log.info(
         "strain lookup guild=%s user=%s query=%r tier=%s matched=%s answered=%s",
         interaction.guild_id, interaction.user.id, name,
-        answer["tier"], answer["matched"], answered,
+        tier, answer["matched"], answered,
     )
 
 
