@@ -135,6 +135,9 @@ class FakeInteractionResponse:
     async def defer(self, **kw):
         self.deferred = True
 
+    async def send_modal(self, modal):
+        self.modal = modal
+
     async def edit_message(self, content="unset", embed="unset", view="unset", **kw):
         """The update-message response: acknowledges AND edits in one action."""
         self.edits.append({"content": content, "embed": embed, "view": view})
@@ -1145,6 +1148,79 @@ for bad in ["   ", "x" * 201]:
     run(rec_cmd.callback(inter, bad))
     check(f"R12 {'blank' if not bad.strip() else 'too long'} is refused before the site is asked",
           fs.requests == [] and inter.response.messages and inter.response.messages[0]["ephemeral"])
+
+# ── 🤓 tell me about it ─────────────────────────────────────────────
+print("\ntell me about it")
+UNKNOWN = {"reply": "Never heard of moonpie ruckus. Here's Gg 5 though, different strain.",
+           "matched": False, "strain": "Gg-5", "tier": "unrelated",
+           "strain_data": {"type": "hybrid", "rating": 4, "effects": ["Relaxed"], "flavor": ["Pine"]}}
+fs = fresh_session(200, UNKNOWN)
+inter = FakeInteraction()
+run(command(inter, "moonpie ruckus"))
+sent = inter.followup.sent[-1]
+btn = sent["view"].children[0] if sent.get("view") else None
+check("T1 a card for a name he's never heard of carries the 🤓 button",
+      btn is not None and btn.custom_id == "tell:moonpie ruckus" and btn.label == "tell me about it"
+      and str(btn.emoji) == B.TELL_EMOJI, sent.get("view"))
+check("T1 ...and its footer says what it's for",
+      sent["embed"].footer.text == "Know moonpie ruckus? Tap 🤓 tell me about it and fill StoneHead in.", sent["embed"].footer.text)
+check("T1 ...and still names the strain it shows", sent["embed"].title == "Gg 5")
+
+fs = fresh_session(200, CARD)
+inter = FakeInteraction()
+run(command(inter, "alaskan thunder fuck"))
+check("T2 a card for a strain he knows has no 🤓 button", inter.followup.sent[-1].get("view") is None)
+fs = fresh_session(200, {**UNKNOWN, "tier": "candidate", "strain": "Zkittlez"})
+inter = FakeInteraction()
+run(command(inter, "skittlez"))
+check("T2 nor does a near-spelling card", inter.followup.sent[-1].get("view") is None)
+check("T2 a long name still fits a custom_id", len(B.tell_view("x" * 300).children[0].custom_id) <= 100)
+
+class FakeTellTap(FakeInteraction):
+    def __init__(self, custom_id, message=None, nsfw=True):
+        super().__init__(message=message)
+        self.channel = FakeChannel(nsfw=nsfw)
+        self.type = discord.InteractionType.component
+        self.data = {"custom_id": custom_id}
+
+card_msg = FakeMessage()
+tap = FakeTellTap("tell:moonpie ruckus", message=card_msg)
+tap.channel.messages[card_msg.id] = card_msg
+fs = fresh_session(200, {"reply": "sounds like it put you on the couch. thanks for the rundown.", "tier": "tell"})
+run(B.on_interaction(tap))
+modal = getattr(tap.response, "modal", None)
+check("T3 the button opens a text box about that strain, and asks the site nothing yet",
+      isinstance(modal, B.TellModal) and modal.name == "moonpie ruckus" and modal.card_id == card_msg.id
+      and modal.note.max_length == 400 and fs.requests == [], modal)
+blocked = FakeTellTap("tell:moonpie ruckus", message=card_msg, nsfw=False)
+run(B.on_interaction(blocked))
+check("T3 the age gate holds on the button", getattr(blocked.response, "modal", None) is None
+      and blocked.response.messages and blocked.response.messages[0]["ephemeral"])
+
+run(B.submit_tell(tap, "moonpie ruckus", card_msg.id, "  grape soda taste, @everyone it knocked me out  "))
+check("T4 sending it asks the site in mode tell with their words and the name",
+      fs.requests == [{"mode": "tell", "query": "grape soda taste, @everyone it knocked me out", "strain": "moonpie ruckus",
+                       "discord_user_id": "42", "guild_id": "7"}], fs.requests)
+reply = card_msg.replies[-1]["content"] if card_msg.replies else ""
+check("T4 he answers under the card, with who said what",
+      reply.startswith("**bob** on moonpie ruckus:\n> grape soda taste,") and reply.endswith("thanks for the rundown."), reply)
+check("T4 their words can't ping anyone", "@everyone" not in reply.replace("@\u200beveryone", ""), reply)
+
+fs = fresh_session(429, {})
+tap2 = FakeTellTap("tell:moonpie ruckus", message=card_msg)
+tap2.channel.messages[card_msg.id] = card_msg
+before = len(card_msg.replies)
+run(B.submit_tell(tap2, "moonpie ruckus", card_msg.id, "tasty"))
+check("T5 over the limit: a private easy-does-it line, nothing posted",
+      tap2.followup.sent and tap2.followup.sent[0]["ephemeral"] and len(card_msg.replies) == before, tap2.followup.sent)
+fs = fresh_session(200, {"reply": "x"})
+tap3 = FakeTellTap("tell:moonpie ruckus", message=card_msg)
+run(B.submit_tell(tap3, "moonpie ruckus", card_msg.id, "   "))
+check("T5 a blank note asks the site nothing", fs.requests == [] and tap3.response.messages[0]["ephemeral"])
+
+fs = fresh_session(200, {"reply": "x"})
+run(B.on_interaction(FakeTellTap("pick:Blue-Dream")))
+check("T6 on_interaction still leaves the picker alone", fs.requests == [])
 
 print()
 if FAILURES:
