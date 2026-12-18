@@ -1222,6 +1222,60 @@ fs = fresh_session(200, {"reply": "x"})
 run(B.on_interaction(FakeTellTap("pick:Blue-Dream")))
 check("T6 on_interaction still leaves the picker alone", fs.requests == [])
 
+# ── Extra words: "blueberry poppers" is not Blueberry ───────────────
+print("\nextra words")
+cases = [
+    ("blueberry poppers", "Blueberry", ["poppers"]),
+    ("Moonwalker Haze", "Haze", ["moonwalker"]),
+    ("blue dream og", "Blue-Dream", ["og"]),
+    ("blueberry", "Blueberry", []),
+    ("blue dream effects", "Blue-Dream", []),
+    ("what is blue dream", "Blue-Dream", []),
+    ("chem's sister strain", "Chems-Sister", []),
+    ("northern lights", "Northern-Lights--5", []),
+    ("northern lights 5", "Northern-Lights--5", []),
+    ("girl scout cookies", "Gsc", []),
+    ("gsc", "Gsc", []),
+    ("skittlez", "Zkittlez", []),
+    ("bluedream poppers", "Blue-Dream", ["poppers"]),
+]
+for typed, strain_name, want in cases:
+    got = B.extra_words(typed, strain_name)
+    check(f"X1 {typed!r} against {strain_name}: extra words {want}", got == want, got)
+
+BLUEBERRY = {"reply": "Blueberry Poppers is a sweet one.", "matched": True, "strain": "Blueberry", "tier": "exact",
+             "strain_data": {"type": "indica", "rating": 4, "effects": ["Relaxed"], "flavor": ["Blueberry"]}}
+fs = fresh_session(200, BLUEBERRY)
+inter = FakeInteraction()
+run(command(inter, "blueberry poppers"))
+sent = inter.followup.sent[-1]
+btn = sent["view"].children[0] if sent.get("view") else None
+check("X2 a strain name plus extra words gets the 🤓 button for what they typed",
+      btn is not None and btn.custom_id == "tell:blueberry poppers", sent.get("view"))
+check("X2 ...says it isn't in his notes and offers Blueberry as the closest",
+      sent["embed"].description.startswith('I don\'t have "blueberry poppers" in my notes yet.')
+      and "closest I've got is Blueberry, a different strain" in sent["embed"].description, sent["embed"].description)
+check("X2 ...drops the reply that treated it as Blueberry", "sweet one" not in sent["embed"].description)
+check("X2 ...shows Blueberry's card", sent["embed"].title == "Blueberry" and len(sent["embed"].fields) == 4)
+check("X2 ...and the footer asks about what they typed",
+      sent["embed"].footer.text == "Know blueberry poppers? Tap 🤓 tell me about it and fill StoneHead in.")
+
+fs = fresh_session(200, BLUEBERRY)
+inter = FakeInteraction()
+run(command(inter, "blueberry strain"))
+sent = inter.followup.sent[-1]
+check("X3 an exact name with filler stays a normal card", sent.get("view") is None and "sweet one" in sent["embed"].description)
+fs = fresh_session(200, {**BLUEBERRY, "tier": "corrected", "strain": "Biscotti", "reply": "Biscotti it is."})
+inter = FakeInteraction()
+run(command(inter, "biacotti"))
+check("X3 a misspelling stays as the site answered it", inter.followup.sent[-1].get("view") is None
+      and inter.followup.sent[-1]["embed"].description == "Biscotti it is.")
+fs = fresh_session(200, {**BLUEBERRY, "strain": "Gsc", "reply": "GSC, a classic."})
+inter = FakeInteraction()
+run(command(inter, "girl scout cookies"))
+check("X3 a nickname stays as the site answered it", inter.followup.sent[-1].get("view") is None
+      and inter.followup.sent[-1]["embed"].description == "GSC, a classic.")
+
 print()
 if FAILURES:
     print(f"FAILED: {len(FAILURES)}")
