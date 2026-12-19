@@ -30,6 +30,7 @@ the App Directory — you can't control who's typing in a server you don't run.
 """
 
 import os
+import re
 import asyncio
 import logging
 from collections import OrderedDict
@@ -100,7 +101,7 @@ REQUEST_TIMEOUT = 12
 # schedules). Bump it with every change that gets deployed, and add a line to
 # the Versions list in README.md. MAJOR.MINOR.PATCH: a new command or feature
 # is a minor bump, a fix is a patch.
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 # Bumped by hand whenever the bot changes. Logged on connect, because
 # "restart" on a Pterodactyl panel reboots the process with whatever files are
@@ -660,14 +661,52 @@ def extra_words(query: str, strain_name: str) -> list[str]:
     return []
 
 
-def miss_text(typed: str, closest: str) -> str:
+def miss_text(typed: str, closest: str, writeup: str = "") -> str:
     """The card text for a name with extra words. Same voice as the site's miss line."""
     shown = " ".join(str(typed or "").split())
-    return (
+    opening = (
         f'I don\'t have "{shown}" in my notes yet. My notes don\'t have every '
         f"strain out there. The closest I've got is {strain_title(closest)}, "
-        "a different strain, so here's that one."
+        "a different strain"
     )
+    if writeup:
+        return f"{opening}.\n\n{writeup}"
+    return f"{opening}, so here's that one."
+
+
+WRITEUP_SENTENCES = 3
+WRITEUP_MAX_CHARS = 420
+
+
+def closest_writeup(reply: str, typed: str, extra) -> str:
+    """Two or three sentences about the closest strain, from the site's own reply.
+
+    The site wrote that reply as if the closest strain were what they typed,
+    so any sentence that names what they typed (or one of its extra words) is
+    left out, along with questions back to them and his first-time hello. What
+    is left describes the closest strain from its record. Nothing left means
+    no write-up, and the card keeps its "here's that one" line.
+    """
+    extra = set(extra or [])
+    typed_phrase = " ".join(str(typed or "").lower().split())
+    text = " ".join(str(reply or "").split())
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    kept, size = [], 0
+    for sentence in sentences:
+        sentence = sentence.strip()
+        if not sentence or sentence.endswith("?"):
+            continue
+        # The closest strain's own name is fine to say: "Blueberry" is the point.
+        found = set(name_tokens(sentence))
+        if found & extra or "stonehead" in found or typed_phrase in sentence.lower():
+            continue
+        if size + len(sentence) > WRITEUP_MAX_CHARS:
+            break
+        kept.append(sentence)
+        size += len(sentence) + 1
+        if len(kept) >= WRITEUP_SENTENCES:
+            break
+    return " ".join(kept)
 
 
 # ---------------------------------------------------------------- command
@@ -732,7 +771,7 @@ async def strain(interaction: discord.Interaction, name: str):
     # and Blueberry's card goes under it as the closest thing.
     extra = extra_words(name, answered) if tier == "exact" and answered else []
     if extra:
-        reply = miss_text(name, answered)
+        reply = miss_text(name, answered, closest_writeup(reply, name, extra))
         tier = "extra_words"
         log.info(
             "strain extra words guild=%s user=%s query=%r closest=%s extra=%s",

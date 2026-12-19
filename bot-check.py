@@ -1276,6 +1276,38 @@ run(command(inter, "girl scout cookies"))
 check("X3 a nickname stays as the site answered it", inter.followup.sent[-1].get("view") is None
       and inter.followup.sent[-1]["embed"].description == "GSC, a classic.")
 
+# ── The closest strain gets a short write-up under the miss line ─────
+print("\nclosest write-up")
+site_reply = ("I'm StoneHead, your strain guy. Blueberry Poppers, nice. Blueberry is a classic indica "
+              "bred back in the 70s. It tastes like fresh berries with a sweet finish. Expect a calm, "
+              "sleepy body high that suits a late night. Poppers fans tend to love it. Want another one?")
+got = B.closest_writeup(site_reply, "blueberry poppers", ["poppers"])
+check("X4 the write-up keeps up to three sentences about the closest strain",
+      got == "Blueberry is a classic indica bred back in the 70s. It tastes like fresh berries with a sweet "
+             "finish. Expect a calm, sleepy body high that suits a late night.", got)
+check("X4 ...and leaves out his hello, what they typed, the extra word and questions",
+      "StoneHead" not in got and "Poppers" not in got and "poppers" not in got and "?" not in got, got)
+check("X4 a reply that's all about what they typed gives no write-up",
+      B.closest_writeup("Blueberry Poppers is a sweet one. Poppers hit hard.", "blueberry poppers", ["poppers"]) == "")
+
+fs = fresh_session(200, {**BLUEBERRY, "reply": site_reply})
+inter = FakeInteraction()
+run(command(inter, "blueberry poppers"))
+sent = inter.followup.sent[-1]
+desc = sent["embed"].description
+check("X5 the card says the miss line, then the write-up under it",
+      desc.startswith('I don\'t have "blueberry poppers" in my notes yet.')
+      and "The closest I've got is Blueberry, a different strain.\n\nBlueberry is a classic indica" in desc
+      and "here's that one" not in desc, desc)
+check("X5 ...and keeps the 🤓 button and footer",
+      sent.get("view") is not None and sent["view"].children[0].custom_id == "tell:blueberry poppers"
+      and sent["embed"].footer.text == "Know blueberry poppers? Tap 🤓 tell me about it and fill StoneHead in.")
+fs = fresh_session(200, BLUEBERRY)
+inter = FakeInteraction()
+run(command(inter, "blueberry poppers"))
+check("X5 with nothing usable, the card keeps its here's that one line",
+      inter.followup.sent[-1]["embed"].description.endswith("a different strain, so here's that one."))
+
 print()
 if FAILURES:
     print(f"FAILED: {len(FAILURES)}")
