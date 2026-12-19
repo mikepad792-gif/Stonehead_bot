@@ -97,7 +97,7 @@ class FakeMessage:
 
     async def reply(self, content=None, embed=None, mention_author=None, **kw):
         child = FakeMessage()
-        self.replies.append({"content": content, "embed": embed, "message": child})
+        self.replies.append({"content": content, "embed": embed, "view": kw.get("view"), "message": child})
         return child
 
     async def edit(self, content="unset", embed=None, view="unset", **kw):
@@ -294,7 +294,9 @@ check("P03c it is an ordinary lookup, not a special mode", "mode" not in session
 check("P03d the picker message is edited, not replaced", len(picker_message.edits) == 1 and requester.followup.sent == [])
 edit = picker_message.edits[0] if picker_message.edits else {}
 check("P03e the card replaces the line", edit.get("content") is None and edit.get("embed") is not None)
-check("P03f the buttons are removed with it", edit.get("view") is None)
+pv = edit.get("view")
+check("P03f the picker buttons give way to the 🤓 button for the picked strain",
+      pv is not None and len(pv.children) == 1 and pv.children[0].custom_id == "tellk:Alaskan Thunder Fuck", pv)
 check("P03g the card is titled with the picked strain", getattr(edit.get("embed"), "title", None) == "Alaskan Thunder Fuck", getattr(edit.get("embed"), "title", None))
 check("P03h the resulting card gets the more-like-this button", picker_message.reactions == [B.MORE_EMOJI], picker_message.reactions)
 check("P03i ...and is remembered under the strain it shows", B.CARD_STRAINS.get(picker_message.id) == "Alaskan-Thunder-Fuck")
@@ -400,7 +402,9 @@ session.payload = CARD
 interaction = FakeInteraction()
 run(command(interaction, "alaskan thunder fuck"))
 sent = interaction.followup.sent[0]
-check("P05a a card tier posts an embed, no view", sent["embed"] is not None and sent["view"] is None)
+check("P05a a card tier posts an embed with only the 🤓 button",
+      sent["embed"] is not None and sent["view"] is not None and len(sent["view"].children) == 1
+      and sent["view"].children[0].custom_id == "tellk:Alaskan Thunder Fuck", sent["view"])
 check("P05b titled with the strain, not the query", sent["embed"].title == "Alaskan Thunder Fuck", sent["embed"].title)
 
 # ── P06: the gate still holds ───────────────────────────────────────
@@ -1067,7 +1071,9 @@ check("R2 the ask stays visible: 'Chaos asked: ...' above the card",
 check("R2 the card is a /strain card: strain name, StoneHead's take, type/effects/flavour/rating, same footer",
       emb is not None and emb.title == "Granddaddy Purple" and emb.description.startswith("Granddaddy Purple, the heavy one")
       and fields == {"Type": "indica", "Effects": "Relaxed, Sleepy, Happy", "Flavour": "Grape, Berry, Sweet", "Rating": "4.4/5"}
-      and emb.footer.text == "StoneHead AI · full conversations at stoneheadai.com", fields)
+      and emb.footer.text == "Tried Granddaddy Purple? Tap 🤓 tell me about it and add your own take. · stoneheadai.com", (fields, emb.footer.text if emb else None))
+check("R2 ...with the 🤓 button for the picked strain",
+      sent.get("view") is not None and sent["view"].children[0].custom_id == "tellk:Granddaddy Purple", sent.get("view"))
 card = FakeMessage()
 inter2 = FakeInteraction()
 inter2.user.display_name = "Chaos"
@@ -1169,11 +1175,16 @@ check("T1 ...and still names the strain it shows", sent["embed"].title == "Gg 5"
 fs = fresh_session(200, CARD)
 inter = FakeInteraction()
 run(command(inter, "alaskan thunder fuck"))
-check("T2 a card for a strain he knows has no 🤓 button", inter.followup.sent[-1].get("view") is None)
+known_btn = inter.followup.sent[-1]["view"].children[0] if inter.followup.sent[-1].get("view") else None
+check("T2 a card for a strain he knows asks for their own take on it",
+      known_btn is not None and known_btn.custom_id == "tellk:Alaskan Thunder Fuck"
+      and inter.followup.sent[-1]["embed"].footer.text == "Tried Alaskan Thunder Fuck? Tap 🤓 tell me about it and add your own take. · stoneheadai.com",
+      inter.followup.sent[-1]["embed"].footer.text)
 fs = fresh_session(200, {**UNKNOWN, "tier": "candidate", "strain": "Zkittlez"})
 inter = FakeInteraction()
 run(command(inter, "skittlez"))
-check("T2 nor does a near-spelling card", inter.followup.sent[-1].get("view") is None)
+check("T2 so does a near-spelling card, about the strain it shows",
+      inter.followup.sent[-1].get("view") is not None and inter.followup.sent[-1]["view"].children[0].custom_id == "tellk:Zkittlez")
 check("T2 a long name still fits a custom_id", len(B.tell_view("x" * 300).children[0].custom_id) <= 100)
 
 class FakeTellTap(FakeInteraction):
@@ -1264,16 +1275,16 @@ fs = fresh_session(200, BLUEBERRY)
 inter = FakeInteraction()
 run(command(inter, "blueberry strain"))
 sent = inter.followup.sent[-1]
-check("X3 an exact name with filler stays a normal card", sent.get("view") is None and "sweet one" in sent["embed"].description)
+check("X3 an exact name with filler stays a normal card", sent["view"].children[0].custom_id == "tellk:Blueberry" and "sweet one" in sent["embed"].description)
 fs = fresh_session(200, {**BLUEBERRY, "tier": "corrected", "strain": "Biscotti", "reply": "Biscotti it is."})
 inter = FakeInteraction()
 run(command(inter, "biacotti"))
-check("X3 a misspelling stays as the site answered it", inter.followup.sent[-1].get("view") is None
+check("X3 a misspelling stays as the site answered it", inter.followup.sent[-1]["view"].children[0].custom_id == "tellk:Biscotti"
       and inter.followup.sent[-1]["embed"].description == "Biscotti it is.")
 fs = fresh_session(200, {**BLUEBERRY, "strain": "Gsc", "reply": "GSC, a classic."})
 inter = FakeInteraction()
 run(command(inter, "girl scout cookies"))
-check("X3 a nickname stays as the site answered it", inter.followup.sent[-1].get("view") is None
+check("X3 a nickname stays as the site answered it", inter.followup.sent[-1]["view"].children[0].custom_id == "tellk:Gsc"
       and inter.followup.sent[-1]["embed"].description == "GSC, a classic.")
 
 # ── The closest strain gets a short write-up under the miss line ─────
@@ -1307,6 +1318,45 @@ inter = FakeInteraction()
 run(command(inter, "blueberry poppers"))
 check("X5 with nothing usable, the card keeps its here's that one line",
       inter.followup.sent[-1]["embed"].description.endswith("a different strain, so here's that one."))
+
+# ── 🤓 on every card: their own take on a strain he knows ───────────
+print("\ntell me about it, on every card")
+card_msg2 = FakeMessage()
+ktap = FakeTellTap("tellk:Blue Dream", message=card_msg2)
+ktap.channel.messages[card_msg2.id] = card_msg2
+fs = fresh_session(200, {"reply": "Sounds like it kept you easy all afternoon. Thanks for that.", "tier": "tell"})
+run(B.on_interaction(ktap))
+kmodal = getattr(ktap.response, "modal", None)
+check("K1 the button on a known strain opens a text box asking for their own take",
+      isinstance(kmodal, B.TellModal) and kmodal.known and kmodal.name == "Blue Dream"
+      and kmodal.note.label == "How was Blue Dream for you?" and fs.requests == [], kmodal)
+run(B.submit_tell(ktap, "Blue Dream", card_msg2.id, "smooth, kept me easy all afternoon", known=True))
+check("K2 it asks the site in mode tell and says the strain is a known one",
+      fs.requests == [{"mode": "tell", "query": "smooth, kept me easy all afternoon", "strain": "Blue Dream",
+                       "discord_user_id": "42", "guild_id": "7", "known": True}], fs.requests)
+check("K2 ...and answers under the card",
+      card_msg2.replies and card_msg2.replies[-1]["content"].startswith("**bob** on Blue Dream:\n> smooth"),
+      card_msg2.replies)
+check("K3 a long known name still fits a custom_id", len(B.tell_view("x" * 300, known=True).children[0].custom_id) <= 100)
+
+fs = fresh_session(200, {"reply": "Hey, are you doing okay?", "matched": False, "strain": None, "tier": None, "strain_data": None})
+inter = FakeInteraction()
+run(command(inter, "blue dream"))
+check("K4 a safety reply names no strain and gets no button", inter.followup.sent[-1].get("view") is None)
+
+fs = fresh_session(200, {"reply": "Give me a little more to go on.", "tier": "rec_vague", "strain": None, "strain_data": None})
+inter = FakeInteraction()
+run(rec_cmd.callback(inter, "something"))
+check("K5 a /rec line with no pick gets no button", inter.followup.sent[-1].get("view") is None)
+
+B.session = session
+liked = card_from_lookup(CARD, "alaskan thunder fuck")
+tap_more(liked)
+posted = liked.replies[-1] if liked.replies else {}
+check("K6 a more-like-this card gets the 🤓 button for the strain it shows",
+      posted.get("view") is not None and posted["view"].children[0].custom_id == "tellk:Romulan"
+      and posted["embed"].footer.text.startswith("Like Alaskan Thunder Fuck · Tried Romulan?"),
+      posted.get("embed").footer.text if posted.get("embed") else posted)
 
 print()
 if FAILURES:

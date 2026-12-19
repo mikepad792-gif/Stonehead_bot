@@ -101,7 +101,7 @@ REQUEST_TIMEOUT = 12
 # schedules). Bump it with every change that gets deployed, and add a line to
 # the Versions list in README.md. MAJOR.MINOR.PATCH: a new command or feature
 # is a minor bump, a fix is a patch.
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 
 # Bumped by hand whenever the bot changes. Logged on connect, because
 # "restart" on a Pterodactyl panel reboots the process with whatever files are
@@ -553,7 +553,9 @@ class StrainPickButton(discord.ui.Button):
             answered,
             answer["strain_data"],
             fallback_title=picked_name,
+            footer=tell_footer(answered, known=True),
         )
+        tell = tell_view(answered, known=True)
 
         # The list existed to ask a question that has now been answered, so it
         # becomes the card. Leaving it above invites a tap on a question
@@ -562,9 +564,9 @@ class StrainPickButton(discord.ui.Button):
         view.stop()
         try:
             if message is not None:
-                await message.edit(content=None, embed=embed, view=None)
+                await message.edit(content=None, embed=embed, view=tell)
             else:
-                message = await interaction.followup.send(embed=embed, wait=True)
+                message = await interaction.followup.send(embed=embed, view=tell, wait=True)
         except discord.HTTPException as err:
             log.info("could not edit the picker into a card: %s", err)
             return
@@ -777,15 +779,23 @@ async def strain(interaction: discord.Interaction, name: str):
             "strain extra words guild=%s user=%s query=%r closest=%s extra=%s",
             interaction.guild_id, interaction.user.id, name, answered, extra,
         )
-    # A name he's never heard of ("unrelated": the card is a different strain,
-    # labelled as one) gets the 🤓 button, so whoever knows it can tell him.
+    # Every card with a strain on it gets the 🤓 button. A name he's never
+    # heard of ("unrelated": the card is a different strain, labelled as one,
+    # or a name with extra words) asks about what they typed, so whoever knows
+    # it can tell him. Any other card asks for their own take on the strain
+    # it shows. A safety reply names no strain and gets none.
     unknown = tier in ("unrelated", "extra_words")
-    embed = card_embed(
-        reply, answered, answer["strain_data"], fallback_title=name,
-        footer=tell_footer(name) if unknown else None,
-    )
     if unknown:
-        message = await interaction.followup.send(embed=embed, view=tell_view(name), wait=True)
+        footer, view = tell_footer(name), tell_view(name)
+    elif answered:
+        footer, view = tell_footer(answered, known=True), tell_view(answered, known=True)
+    else:
+        footer, view = None, None
+    embed = card_embed(
+        reply, answered, answer["strain_data"], fallback_title=name, footer=footer,
+    )
+    if view is not None:
+        message = await interaction.followup.send(embed=embed, view=view, wait=True)
     else:
         message = await interaction.followup.send(embed=embed, wait=True)
     await offer_more(message, answered)
@@ -809,6 +819,11 @@ async def strain(interaction: discord.Interaction, name: str):
 # presser's own hourly lookups, not the asker's.
 TELL_EMOJI = "\U0001F913"  # 🤓
 TELL_PREFIX = "tell:"
+# A strain he already knows: same button, but the note is their own take on it
+# rather than news. Its own prefix so the text box and the site can tell the
+# two apart, and so buttons already posted with "tell:" keep working.
+TELL_KNOWN_PREFIX = "tellk:"
+TELL_PREFIXES = (TELL_PREFIX, TELL_KNOWN_PREFIX)
 TELL_MAX_CHARS = 400
 TELL_NAME_CHARS = 60
 
@@ -818,23 +833,37 @@ def tell_name(name: str) -> str:
     return " ".join(str(name or "").split())[:TELL_NAME_CHARS]
 
 
-def tell_footer(name: str) -> str:
-    return f"Know {tell_name(name)}? Tap 🤓 tell me about it and fill StoneHead in."
+def tell_footer(name: str, *, known: bool = False, lead: str = "") -> str:
+    """The card footer that says what the 🤓 button is for."""
+    if known:
+        text = (
+            f"Tried {tell_name(strain_title(name))}? Tap 🤓 tell me about it and add your own take."
+            f" · {SITE_URL.replace('https://', '')}"
+        )
+    else:
+        text = f"Know {tell_name(name)}? Tap 🤓 tell me about it and fill StoneHead in."
+    return f"{lead} · {text}" if lead else text
 
 
-def tell_view(name: str) -> discord.ui.View:
+def tell_view(name: str, *, known: bool = False) -> discord.ui.View:
+    """The 🤓 button. `known`: the card's strain is one he has notes on."""
+    shown = tell_name(strain_title(name) if known else name)
     view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Button(
         style=discord.ButtonStyle.secondary,
         label="tell me about it",
         emoji=TELL_EMOJI,
-        custom_id=f"{TELL_PREFIX}{tell_name(name)}"[:100],
+        custom_id=f"{TELL_KNOWN_PREFIX if known else TELL_PREFIX}{shown}"[:100],
     ))
     return view
 
 
-async def ask_tell(note: str, name: str, user_id, guild_id):
-    """POST mode "tell". Returns the reply text, or raises."""
+async def ask_tell(note: str, name: str, user_id, guild_id, *, known: bool = False):
+    """POST mode "tell". Returns the reply text, or raises.
+
+    `known` rides along only for a strain he has notes on. A site deploy that
+    doesn't read it ignores it, the same as any extra key.
+    """
     assert session is not None
     payload = {
         "mode": "tell",
@@ -843,6 +872,8 @@ async def ask_tell(note: str, name: str, user_id, guild_id):
         "discord_user_id": str(user_id),
         "guild_id": str(guild_id) if guild_id else None,
     }
+    if known:
+        payload["known"] = True
     headers = {"X-Bot-Secret": BOT_SECRET, "Content-Type": "application/json"}
     async with session.post(
         API_URL,
@@ -875,12 +906,13 @@ def told_line(name, display_name, note: str) -> str:
 
 
 class TellModal(discord.ui.Modal):
-    def __init__(self, name: str, card_id):
+    def __init__(self, name: str, card_id, *, known: bool = False):
         super().__init__(title="Tell StoneHead about it", timeout=600)
         self.name = tell_name(name)
         self.card_id = card_id
+        self.known = known
         self.note = discord.ui.TextInput(
-            label=f"What's {self.name} like?"[:45],
+            label=(f"How was {self.name} for you?" if known else f"What's {self.name} like?")[:45],
             style=discord.TextStyle.paragraph,
             placeholder="taste, smell, how it hit you...",
             min_length=3,
@@ -889,10 +921,10 @@ class TellModal(discord.ui.Modal):
         self.add_item(self.note)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await submit_tell(interaction, self.name, self.card_id, str(self.note.value or ""))
+        await submit_tell(interaction, self.name, self.card_id, str(self.note.value or ""), known=self.known)
 
 
-async def submit_tell(interaction, name: str, card_id, note: str) -> None:
+async def submit_tell(interaction, name: str, card_id, note: str, *, known: bool = False) -> None:
     """The text box was sent: ask the site, answer under the card."""
     note = note.strip()[:TELL_MAX_CHARS]
     if not note:
@@ -906,7 +938,7 @@ async def submit_tell(interaction, name: str, card_id, note: str) -> None:
         return
     await interaction.response.defer()
     try:
-        reply = await ask_tell(note, name, interaction.user.id, interaction.guild_id)
+        reply = await ask_tell(note, name, interaction.user.id, interaction.guild_id, known=known)
     except RateLimited:
         await interaction.followup.send("Easy. Give it a few minutes and try again.", ephemeral=True)
         return
@@ -932,7 +964,7 @@ async def submit_tell(interaction, name: str, card_id, note: str) -> None:
             await interaction.followup.send(text, allowed_mentions=quiet)
         except discord.HTTPException as err:
             log.info("could not post the tell reply: %s", err)
-    log.info("tell guild=%s user=%s name=%r note_len=%d", interaction.guild_id, interaction.user.id, name, len(note))
+    log.info("tell guild=%s user=%s name=%r known=%s note_len=%d", interaction.guild_id, interaction.user.id, name, known, len(note))
 
 
 async def handle_tell_button(interaction: discord.Interaction, custom_id: str) -> None:
@@ -944,12 +976,13 @@ async def handle_tell_button(interaction: discord.Interaction, custom_id: str) -
             ephemeral=True,
         )
         return
-    name = tell_name(custom_id[len(TELL_PREFIX):])
+    known = custom_id.startswith(TELL_KNOWN_PREFIX)
+    name = tell_name(custom_id[len(TELL_KNOWN_PREFIX if known else TELL_PREFIX):])
     if not name:
         await interaction.response.defer()
         return
     card_id = interaction.message.id if interaction.message is not None else None
-    await interaction.response.send_modal(TellModal(name, card_id))
+    await interaction.response.send_modal(TellModal(name, card_id, known=known))
 
 
 # ---------------------------------------------------------------- /rec
@@ -1026,7 +1059,17 @@ def asked_line(name, looking_for: str) -> str:
 
 def rec_card(answer: dict, looking_for: str) -> discord.Embed:
     """Exactly a /strain card: the strain's name, StoneHead's take, its fields."""
-    return card_embed(answer["reply"], answer.get("strain"), answer.get("strain_data"), fallback_title=looking_for[:256])
+    picked = answer.get("strain") if answer.get("tier") == "rec" else None
+    return card_embed(
+        answer["reply"], answer.get("strain"), answer.get("strain_data"), fallback_title=looking_for[:256],
+        footer=tell_footer(picked, known=True) if picked else None,
+    )
+
+
+def rec_tell(answer: dict):
+    """The 🤓 button for a real pick, or None for a site line with no strain."""
+    picked = answer.get("strain") if answer.get("tier") == "rec" else None
+    return tell_view(picked, known=True) if picked else None
 
 
 @tree.command(name="rec", description="Get a strain pick for what you're in the mood for")
@@ -1061,11 +1104,13 @@ async def rec(interaction: discord.Interaction, looking_for: str):
         )
         return
 
+    extra = {"view": rec_tell(answer)} if rec_tell(answer) else {}
     message = await interaction.followup.send(
         content=asked_line(interaction.user.display_name, looking_for),
         embed=rec_card(answer, looking_for),
         allowed_mentions=discord.AllowedMentions.none(),
         wait=True,
+        **extra,
     )
     # 🔄 only on a real pick. A "tell me more" or "nothing fits" line has no
     # next pick to offer.
@@ -1121,11 +1166,12 @@ async def _handle_another_rec(payload: discord.RawReactionActionEvent):
     message = None
     try:
         original = await channel.fetch_message(payload.message_id)
-        message = await original.reply(content=content, embed=embed, mention_author=False,
+        message = await original.reply(content=content, embed=embed, view=rec_tell(answer), mention_author=False,
                                        allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
         try:
-            message = await channel.send(content=content, embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            message = await channel.send(content=content, embed=embed, view=rec_tell(answer),
+                                         allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException as err:
             log.info("could not post another pick: %s", err)
             return
@@ -1374,7 +1420,7 @@ async def _handle_more_like_this(payload: discord.RawReactionActionEvent):
         rec,
         strain_data,
         fallback_title=strain_title(source),
-        footer=f"Like {strain_title(source)} · StoneHead AI",
+        footer=tell_footer(rec, known=True, lead=f"Like {strain_title(source)}"),
     )
 
     # Posted as a reply to the card, so the pair reads as one exchange rather
@@ -1382,10 +1428,10 @@ async def _handle_more_like_this(payload: discord.RawReactionActionEvent):
     message = None
     try:
         original = await channel.fetch_message(payload.message_id)
-        message = await original.reply(embed=embed, mention_author=False)
+        message = await original.reply(embed=embed, view=tell_view(rec, known=True), mention_author=False)
     except discord.HTTPException:
         try:
-            message = await channel.send(embed=embed)
+            message = await channel.send(embed=embed, view=tell_view(rec, known=True))
         except discord.HTTPException as err:
             log.info("could not post the recommendation: %s", err)
             return
@@ -1623,7 +1669,7 @@ async def on_interaction(interaction: discord.Interaction):
     if interaction.type is not discord.InteractionType.component:
         return
     custom_id = (interaction.data or {}).get("custom_id", "")
-    if custom_id.startswith(TELL_PREFIX):
+    if custom_id.startswith(TELL_PREFIXES):
         try:
             await handle_tell_button(interaction, custom_id)
         except Exception:
