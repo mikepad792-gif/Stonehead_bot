@@ -83,10 +83,15 @@ The bot keeps none of this. Entries, links and the draw all live on the site
 
 The bot has its own version number, separate from the StoneHead app. It's in
 `VERSION` at the top of `stonehead_bot.py` and in the console when the bot
-connects (`connected as ... v1.3.2 (build ...)`), so you can tell what's
+connects (`connected as ... v1.4.0 (build ...)`), so you can tell what's
 actually running after a restart. A new command or feature is a minor bump; a
 fix is a patch.
 
+- **1.4.0** (Dec 19, 2026): the 🤓 "tell me about it" button is on every
+  strain card now (/strain, a picked strain, /rec picks and more-like-this),
+  not only on strains StoneHead has never heard of. On a strain he knows, it
+  asks for your own take, and the bot tells the site with `known: true`. The
+  site keeps these notes from StoneHead 2.5; before that it only answers them.
 - **1.3.2** (Dec 19, 2026): that card now has a short write-up of the
   closest strain (two or three sentences) under the miss line, like a normal
   card. Bot only.
