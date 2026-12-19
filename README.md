@@ -83,10 +83,13 @@ The bot keeps none of this. Entries, links and the draw all live on the site
 
 The bot has its own version number, separate from the StoneHead app. It's in
 `VERSION` at the top of `stonehead_bot.py` and in the console when the bot
-connects (`connected as ... v1.3.1 (build ...)`), so you can tell what's
+connects (`connected as ... v1.3.2 (build ...)`), so you can tell what's
 actually running after a restart. A new command or feature is a minor bump; a
 fix is a patch.
 
+- **1.3.2** (Dec 19, 2026): that card now has a short write-up of the
+  closest strain (two or three sentences) under the miss line, like a normal
+  card. Bot only.
 - **1.3.1** (Dec 18, 2026): a strain name with extra words ("blueberry
   poppers") no longer comes back as plain Blueberry. The card says that name
   isn't in his notes yet, offers Blueberry as the closest, and carries the 🤓
