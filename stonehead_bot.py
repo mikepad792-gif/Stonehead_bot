@@ -846,8 +846,13 @@ def tell_footer(name: str, *, known: bool = False, lead: str = "") -> str:
 
 
 def tell_view(name: str, *, known: bool = False) -> discord.ui.View:
-    """The 🤓 button. `known`: the card's strain is one he has notes on."""
-    shown = tell_name(strain_title(name) if known else name)
+    """The 🤓 button. `known`: the card's strain is one he has notes on.
+
+    A known strain rides in the custom_id exactly as the site named it
+    ("Blue-Dream"), so the note goes back under the record's own name. The
+    text box and the reply show it as a title.
+    """
+    shown = tell_name(name)
     view = discord.ui.View(timeout=None)
     view.add_item(discord.ui.Button(
         style=discord.ButtonStyle.secondary,
@@ -912,7 +917,7 @@ class TellModal(discord.ui.Modal):
         self.card_id = card_id
         self.known = known
         self.note = discord.ui.TextInput(
-            label=(f"How was {self.name} for you?" if known else f"What's {self.name} like?")[:45],
+            label=(f"How was {strain_title(self.name)} for you?" if known else f"What's {self.name} like?")[:45],
             style=discord.TextStyle.paragraph,
             placeholder="taste, smell, how it hit you...",
             min_length=3,
@@ -949,7 +954,8 @@ async def submit_tell(interaction, name: str, card_id, note: str, *, known: bool
         )
         return
 
-    text = f"{told_line(name, interaction.user.display_name, note)}\n\n{trim(reply)}"
+    shown = strain_title(name) if known else name
+    text = f"{told_line(shown, interaction.user.display_name, note)}\n\n{trim(reply)}"
     quiet = discord.AllowedMentions.none()
     posted = False
     if card_id is not None and interaction.channel is not None:

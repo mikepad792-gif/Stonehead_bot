@@ -296,7 +296,7 @@ edit = picker_message.edits[0] if picker_message.edits else {}
 check("P03e the card replaces the line", edit.get("content") is None and edit.get("embed") is not None)
 pv = edit.get("view")
 check("P03f the picker buttons give way to the 🤓 button for the picked strain",
-      pv is not None and len(pv.children) == 1 and pv.children[0].custom_id == "tellk:Alaskan Thunder Fuck", pv)
+      pv is not None and len(pv.children) == 1 and pv.children[0].custom_id == "tellk:Alaskan-Thunder-Fuck", pv)
 check("P03g the card is titled with the picked strain", getattr(edit.get("embed"), "title", None) == "Alaskan Thunder Fuck", getattr(edit.get("embed"), "title", None))
 check("P03h the resulting card gets the more-like-this button", picker_message.reactions == [B.MORE_EMOJI], picker_message.reactions)
 check("P03i ...and is remembered under the strain it shows", B.CARD_STRAINS.get(picker_message.id) == "Alaskan-Thunder-Fuck")
@@ -404,7 +404,7 @@ run(command(interaction, "alaskan thunder fuck"))
 sent = interaction.followup.sent[0]
 check("P05a a card tier posts an embed with only the 🤓 button",
       sent["embed"] is not None and sent["view"] is not None and len(sent["view"].children) == 1
-      and sent["view"].children[0].custom_id == "tellk:Alaskan Thunder Fuck", sent["view"])
+      and sent["view"].children[0].custom_id == "tellk:Alaskan-Thunder-Fuck", sent["view"])
 check("P05b titled with the strain, not the query", sent["embed"].title == "Alaskan Thunder Fuck", sent["embed"].title)
 
 # ── P06: the gate still holds ───────────────────────────────────────
@@ -1073,7 +1073,7 @@ check("R2 the card is a /strain card: strain name, StoneHead's take, type/effect
       and fields == {"Type": "indica", "Effects": "Relaxed, Sleepy, Happy", "Flavour": "Grape, Berry, Sweet", "Rating": "4.4/5"}
       and emb.footer.text == "Tried Granddaddy Purple? Tap 🤓 tell me about it and add your own take. · stoneheadai.com", (fields, emb.footer.text if emb else None))
 check("R2 ...with the 🤓 button for the picked strain",
-      sent.get("view") is not None and sent["view"].children[0].custom_id == "tellk:Granddaddy Purple", sent.get("view"))
+      sent.get("view") is not None and sent["view"].children[0].custom_id == "tellk:Granddaddy-Purple", sent.get("view"))
 card = FakeMessage()
 inter2 = FakeInteraction()
 inter2.user.display_name = "Chaos"
@@ -1177,7 +1177,7 @@ inter = FakeInteraction()
 run(command(inter, "alaskan thunder fuck"))
 known_btn = inter.followup.sent[-1]["view"].children[0] if inter.followup.sent[-1].get("view") else None
 check("T2 a card for a strain he knows asks for their own take on it",
-      known_btn is not None and known_btn.custom_id == "tellk:Alaskan Thunder Fuck"
+      known_btn is not None and known_btn.custom_id == "tellk:Alaskan-Thunder-Fuck"
       and inter.followup.sent[-1]["embed"].footer.text == "Tried Alaskan Thunder Fuck? Tap 🤓 tell me about it and add your own take. · stoneheadai.com",
       inter.followup.sent[-1]["embed"].footer.text)
 fs = fresh_session(200, {**UNKNOWN, "tier": "candidate", "strain": "Zkittlez"})
@@ -1322,17 +1322,17 @@ check("X5 with nothing usable, the card keeps its here's that one line",
 # ── 🤓 on every card: their own take on a strain he knows ───────────
 print("\ntell me about it, on every card")
 card_msg2 = FakeMessage()
-ktap = FakeTellTap("tellk:Blue Dream", message=card_msg2)
+ktap = FakeTellTap("tellk:Blue-Dream", message=card_msg2)
 ktap.channel.messages[card_msg2.id] = card_msg2
 fs = fresh_session(200, {"reply": "Sounds like it kept you easy all afternoon. Thanks for that.", "tier": "tell"})
 run(B.on_interaction(ktap))
 kmodal = getattr(ktap.response, "modal", None)
 check("K1 the button on a known strain opens a text box asking for their own take",
-      isinstance(kmodal, B.TellModal) and kmodal.known and kmodal.name == "Blue Dream"
+      isinstance(kmodal, B.TellModal) and kmodal.known and kmodal.name == "Blue-Dream"
       and kmodal.note.label == "How was Blue Dream for you?" and fs.requests == [], kmodal)
-run(B.submit_tell(ktap, "Blue Dream", card_msg2.id, "smooth, kept me easy all afternoon", known=True))
+run(B.submit_tell(ktap, "Blue-Dream", card_msg2.id, "smooth, kept me easy all afternoon", known=True))
 check("K2 it asks the site in mode tell and says the strain is a known one",
-      fs.requests == [{"mode": "tell", "query": "smooth, kept me easy all afternoon", "strain": "Blue Dream",
+      fs.requests == [{"mode": "tell", "query": "smooth, kept me easy all afternoon", "strain": "Blue-Dream",
                        "discord_user_id": "42", "guild_id": "7", "known": True}], fs.requests)
 check("K2 ...and answers under the card",
       card_msg2.replies and card_msg2.replies[-1]["content"].startswith("**bob** on Blue Dream:\n> smooth"),
